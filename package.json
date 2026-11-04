@@ -1,0 +1,10 @@
+{
+  "name": "clouddesk",
+  "private": true,
+  "scripts": {
+    "both": "concurrently \"npm --prefix frontend start\" \"npm --prefix backend run dev\""
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.6"
+  }
+}
