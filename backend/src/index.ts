@@ -1,3 +1,4 @@
+import { prisma } from "./lib/prisma.ts";
 import express from "express";
 import cors from "cors";
 import "dotenv/config";
@@ -20,6 +21,26 @@ app.get("/api/health", (req, res) => {
         success: true,
         message: "CloudDesk API is running"
     });
+});
+
+app.get("/api/db-check", async (_req, res) => {
+  try {
+    // Ask PostgreSQL how many users exist
+    const userCount = await prisma.user.count();
+
+    res.status(200).json({
+      success: true,
+      message: "PostgreSQL connected successfully!",
+      userCount,
+    });
+  } catch (error) {
+    console.error("Database connection error:", error);
+
+    res.status(503).json({
+      success: false,
+      message: "Database connection failed",
+    });
+  }
 });
 
 app.listen(PORT, () => {

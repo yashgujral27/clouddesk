@@ -1,0 +1,147 @@
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// USER ROLES
+
+enum Role {
+  ADMIN
+  AGENT
+  CUSTOMER
+}
+
+// TICKET STATUS
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+// TICKET PRIORITY
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// TICKET CATEGORY
+
+enum TicketCategory {
+  TECHNICAL
+  ACCOUNT_ACCESS
+  BILLING
+  GENERAL
+  OTHER
+}
+
+// USER TABLE
+
+model User {
+  id           String @id @default(uuid()) @db.Uuid
+  name         String
+  email        String @unique
+  passwordHash String
+
+  memberships     Membership[]
+  createdTickets  Ticket[] @relation("TicketCreator")
+  assignedTickets Ticket[] @relation("TicketAssignee")
+  comments        Comment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ORGANIZATION TABLE
+
+model Organization {
+  id   String @id @default(uuid()) @db.Uuid
+  name String
+  slug String @unique
+
+  memberships Membership[]
+  tickets     Ticket[]
+
+  createdAt DateTime @default(now())
+}
+
+// MEMBERSHIP TABLE
+
+model Membership {
+  id             String @id @default(uuid()) @db.Uuid
+  userId         String @db.Uuid
+  organizationId String @db.Uuid
+
+  role Role @default(CUSTOMER)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, organizationId])
+  @@index([organizationId, role])
+}
+
+// TICKET TABLE
+
+model Ticket {
+  id          String @id @default(uuid()) @db.Uuid
+  title       String
+  description String @db.Text
+
+  category TicketCategory @default(OTHER)
+  status   TicketStatus   @default(OPEN)
+  priority TicketPriority @default(MEDIUM)
+
+  organizationId String  @db.Uuid
+  createdById    String  @db.Uuid
+  assignedToId   String? @db.Uuid
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  createdBy User @relation("TicketCreator", fields: [createdById], references: [id])
+
+  assignedTo User? @relation("TicketAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  comments Comment[]
+
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  resolvedAt DateTime?
+  closedAt   DateTime?
+
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, assignedToId])
+  @@index([createdById])
+}
+
+// COMMENT TABLE
+
+model Comment {
+  id         String  @id @default(uuid()) @db.Uuid
+  ticketId   String  @db.Uuid
+  authorId   String  @db.Uuid
+  message    String  @db.Text
+  isInternal Boolean @default(false)
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  author User @relation(fields: [authorId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([ticketId, createdAt])
+}
