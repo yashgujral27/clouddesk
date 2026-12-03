@@ -1,6 +1,8 @@
 import { prisma } from "./lib/prisma.ts";
+import authRouter from "./routes/auth.ts";
 import express from "express";
 import cors from "cors";
+import cookieParser from "cookie-parser";
 import "dotenv/config";
 
 const app = express();
@@ -9,11 +11,14 @@ const PORT = Number(process.env.PORT) || 5001;
 
 // Allow requests from React
 app.use(cors({
-    origin: "http://localhost:5173"
+    origin: "http://localhost:5173",
+    credentials: true,
 }));
 
 // Parse JSON requests
 app.use(express.json());
+app.use(cookieParser());
+app.use("/api/auth", authRouter);
 
 // Health check route
 app.get("/api/health", (req, res) => {

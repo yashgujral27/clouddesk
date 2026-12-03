@@ -50,8 +50,11 @@ enum TicketCategory {
 
 model User {
   id           String @id @default(uuid()) @db.Uuid
-  name         String
+  firstName    String
+  lastName     String
   email        String @unique
+  contactNumber BigInt?
+  phoneCountryCode String?
   passwordHash String
 
   memberships     Membership[]
