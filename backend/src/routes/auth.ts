@@ -1,8 +1,9 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
 import { prisma } from "../lib/prisma.ts";
+import { sendPasswordResetOtp } from "../lib/mailer.ts";
 import {
   getCountries,
   getCountryCallingCode,
@@ -314,6 +315,344 @@ router.post("/login", async (req, res) => {
       message: "Something went wrong during login.",
     });
   }
+});
+
+router.get("/workspace-summary", async (req, res) => {
+  const authorization = req.get("authorization");
+
+  if (!authorization?.startsWith("Bearer ")) {
+    return res.status(401).json({
+      success: false,
+      message: "Please log in first.",
+    });
+  }
+
+  if (!accessTokenSecret) {
+    return res.status(500).json({
+      success: false,
+      message: "Authentication is not configured on the server.",
+    });
+  }
+
+  let tokenData: string | jwt.JwtPayload;
+
+  try {
+    tokenData = jwt.verify(authorization.slice(7), accessTokenSecret);
+  } catch {
+    return res.status(401).json({
+      success: false,
+      message: "Please log in again.",
+    });
+  }
+
+  if (typeof tokenData === "string" || typeof tokenData.userId !== "string") {
+    return res.status(401).json({
+      success: false,
+      message: "Please log in again.",
+    });
+  }
+
+  try {
+    const membership = await prisma.membership.findFirst({
+      where: { userId: tokenData.userId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        organization: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    if (!membership) {
+      return res.status(404).json({
+        success: false,
+        message: "No workspace is linked to this account.",
+      });
+    }
+
+    const openTicketCount = await prisma.ticket.count({
+      where: {
+        organizationId: membership.organization.id,
+        status: "OPEN",
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      organizationName: membership.organization.name,
+      openTicketCount,
+    });
+  } catch (error) {
+    console.error("Workspace summary error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Could not load workspace details. Please try again.",
+    });
+  }
+});
+
+// http://localhost:5001/api/auth/forgot-password
+router.post("/forgot-password", async (req, res) => {
+  const { email } = req.body ?? {};
+
+  if (typeof email !== "string" || email.trim() === "" || email.length > 254) {
+    return res.status(400).json({
+      success: false,
+      message: "Enter a valid email address.",
+    });
+  }
+
+  const userEmail = email.trim().toLowerCase();
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  if (!emailPattern.test(userEmail)) {
+    return res.status(400).json({
+      success: false,
+      message: "Enter a valid email address.",
+    });
+  }
+
+  try {
+    const user = await prisma.user.findUnique({ where: { email: userEmail } });
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "No CloudDesk account is registered with that email address.",
+      });
+    }
+
+    const otp = randomInt(0, 1_000_000).toString().padStart(6, "0");
+    const otpHash = await bcrypt.hash(otp, 10);
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    await prisma.passwordResetOtp.upsert({
+      where: { userId: user.id },
+      create: { userId: user.id, otpHash, expiresAt },
+      update: {
+        otpHash,
+        expiresAt,
+        attempts: 0,
+        verifiedAt: null,
+        resetTokenHash: null,
+        resetTokenExpiresAt: null,
+      },
+    });
+
+    await sendPasswordResetOtp(user.email, otp);
+
+    return res.status(200).json({
+      success: true,
+      message: "A one-time code has been sent to your email address.",
+    });
+  } catch (error) {
+    console.error("Password reset email error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Could not send the reset email. Please try again.",
+    });
+  }
+});
+
+// http://localhost:5001/api/auth/verify-reset-otp
+router.post("/verify-reset-otp", async (req, res) => {
+  const { email, otp } = req.body ?? {};
+
+  if (
+    typeof email !== "string" || email.trim() === "" ||
+    typeof otp !== "string" || !/^\d{6}$/.test(otp)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Enter the email address and 6-digit code.",
+    });
+  }
+
+  try {
+    const user = await prisma.user.findUnique({
+      where: { email: email.trim().toLowerCase() },
+      select: { id: true },
+    });
+
+    const resetOtp = user
+      ? await prisma.passwordResetOtp.findUnique({ where: { userId: user.id } })
+      : null;
+    const now = new Date();
+
+    if (
+      !resetOtp ||
+      resetOtp.expiresAt <= now ||
+      resetOtp.attempts >= 5 ||
+      resetOtp.verifiedAt !== null
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "That code is invalid or has expired. Request a new one and try again.",
+      });
+    }
+
+    const otpMatches = await bcrypt.compare(otp, resetOtp.otpHash);
+
+    if (!otpMatches) {
+      await prisma.passwordResetOtp.updateMany({
+        where: {
+          id: resetOtp.id,
+          verifiedAt: null,
+          expiresAt: { gt: now },
+          attempts: { lt: 5 },
+        },
+        data: { attempts: { increment: 1 } },
+      });
+
+      return res.status(400).json({
+        success: false,
+        message: "That code is invalid or has expired. Request a new one and try again.",
+      });
+    }
+
+    const resetToken = randomBytes(32).toString("hex");
+    const resetTokenHash = createHash("sha256").update(resetToken).digest("hex");
+    const updateResult = await prisma.passwordResetOtp.updateMany({
+      where: {
+        id: resetOtp.id,
+        verifiedAt: null,
+        expiresAt: { gt: now },
+        attempts: { lt: 5 },
+      },
+      data: {
+        verifiedAt: now,
+        resetTokenHash,
+        resetTokenExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      },
+    });
+
+    if (updateResult.count !== 1) {
+      return res.status(400).json({
+        success: false,
+        message: "That code is invalid or has expired. Request a new one and try again.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Code verified. You can now choose a new password.",
+      resetToken,
+    });
+  } catch (error) {
+    console.error("OTP verification error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Could not verify the code. Please try again.",
+    });
+  }
+});
+
+// http://localhost:5001/api/auth/reset-password
+router.post("/reset-password", async (req, res) => {
+  const { resetToken, password, confirmPassword } = req.body ?? {};
+
+  if (
+    typeof resetToken !== "string" || resetToken.length !== 64 ||
+    typeof password !== "string" ||
+    typeof confirmPassword !== "string"
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Please complete all password reset fields.",
+    });
+  }
+
+  if (password.length < 8 || password.length > 72) {
+    return res.status(400).json({
+      success: false,
+      message: "Password must be at least 8 characters.",
+    });
+  }
+
+  if (password !== confirmPassword) {
+    return res.status(400).json({
+      success: false,
+      message: "Passwords do not match.",
+    });
+  }
+
+  try {
+    const resetTokenHash = createHash("sha256").update(resetToken).digest("hex");
+    const resetRecord = await prisma.passwordResetOtp.findUnique({
+      where: { resetTokenHash },
+    });
+
+    if (
+      !resetRecord ||
+      !resetRecord.verifiedAt ||
+      !resetRecord.resetTokenExpiresAt ||
+      resetRecord.resetTokenExpiresAt <= new Date()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "This password reset session has expired. Request a new code.",
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const resetCompleted = await prisma.$transaction(async (db) => {
+      const consumed = await db.passwordResetOtp.deleteMany({
+        where: {
+          id: resetRecord.id,
+          resetTokenHash,
+          resetTokenExpiresAt: { gt: new Date() },
+        },
+      });
+
+      if (consumed.count !== 1) {
+        return false;
+      }
+
+      await db.user.update({
+        where: { id: resetRecord.userId },
+        data: { passwordHash },
+      });
+
+      return true;
+    });
+
+    if (!resetCompleted) {
+      return res.status(400).json({
+        success: false,
+        message: "This password reset session has expired. Request a new code.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Your password has been updated. Please sign in with your new password.",
+    });
+  } catch (error) {
+    console.error("Password reset error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Could not update your password. Please try again.",
+    });
+  }
+});
+
+// http://localhost:5001/api/auth/logout
+router.post("/logout", (req, res) => {
+  res.clearCookie("refreshToken", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/auth",
+  });
+
+  return res.status(200).json({
+    success: true,
+    message: "Logged out successfully.",
+  });
 });
 
 // http://localhost:5001/api/auth/refresh

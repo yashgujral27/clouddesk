@@ -1,11 +1,28 @@
 import "./App.css";
 import CloudDeskMark from "./components/CloudDeskMark";
+import Dashboard from "./components/Dashboard";
+import ForgotPassword from "./components/ForgotPassword";
 import Login from "./components/Login";
 import Registration from "./components/Registration";
 
 function App() {
+  const dashboardPaths = ["/dashboard", "/tickets", "/teams", "/customers", "/reports", "/settings"];
+
+  if (dashboardPaths.includes(window.location.pathname) && !sessionStorage.getItem("accessToken")) {
+    window.location.replace("/login?loggedOut=1");
+    return <Login />;
+  }
+
+  if (dashboardPaths.includes(window.location.pathname)) {
+    return <Dashboard />;
+  }
+
   if (window.location.pathname === "/login") {
     return <Login />;
+  }
+
+  if (window.location.pathname === "/forgot-password") {
+    return <ForgotPassword />;
   }
 
   if (window.location.pathname === "/register") {

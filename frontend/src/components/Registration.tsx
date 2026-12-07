@@ -7,6 +7,7 @@ import {
 } from "libphonenumber-js/min/es6";
 import "../style/Registration.css";
 import CloudDeskMark from "./CloudDeskMark";
+import PasswordInput from "./PasswordInput";
 
 const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
 
@@ -218,34 +219,45 @@ function Registration() {
             </div>
 
             <div className="registration-field-grid">
-              <label className="registration-field">
-                <span>Password</span>
-                <input
+              <div className="registration-field">
+                <label htmlFor="register-password">Password</label>
+                <PasswordInput
+                  id="register-password"
+                  name="password"
                   autoComplete="new-password"
                   maxLength={72}
                   minLength={8}
-                  name="password"
-                  onChange={(event) => updateField("password", event.target.value)}
+                  onChange={(value) => updateField("password", value)}
                   placeholder="At least 8 characters"
                   required
-                  type="password"
                   value={form.password}
                 />
-              </label>
-              <label className="registration-field">
-                <span>Confirm Password</span>
-                <input
+              </div>
+              <div className="registration-field">
+                <label htmlFor="register-confirm-password">Confirm Password</label>
+                <PasswordInput
+                  id="register-confirm-password"
+                  name="confirmPassword"
                   autoComplete="new-password"
                   maxLength={72}
                   minLength={8}
-                  name="confirmPassword"
-                  onChange={(event) => updateField("confirmPassword", event.target.value)}
+                  onChange={(value) => updateField("confirmPassword", value)}
                   placeholder="Re-enter password"
                   required
-                  type="password"
                   value={form.confirmPassword}
+                  invalid={form.confirmPassword.length > 0 && form.password !== form.confirmPassword}
                 />
-              </label>
+                <span
+                  className={`password-match-status ${form.confirmPassword.length > 0 ? (form.password === form.confirmPassword ? "password-match-success" : "password-match-error") : ""}`}
+                  role="status"
+                >
+                  {form.confirmPassword.length > 0
+                    ? form.password === form.confirmPassword
+                      ? "Passwords match."
+                      : "Passwords do not match."
+                    : ""}
+                </span>
+              </div>
             </div>
 
             <button className="registration-submit" disabled={isSubmitting} type="submit">

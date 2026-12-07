@@ -74,7 +74,8 @@
 
 .login-form { display: grid; gap: 18px; }
 .login-field { display: grid; gap: 8px; }
-.login-field > span { color: var(--color-dark-navy); font-size: 13px; font-weight: 650; }
+.login-field > span,
+.login-field > label { color: var(--color-dark-navy); font-size: 13px; font-weight: 650; }
 
 .login-field input {
   width: 100%;
@@ -93,6 +94,16 @@
 .login-field input::placeholder { color: var(--color-muted-grey); opacity: 0.7; }
 .login-field input:hover { border-color: var(--color-purple); }
 .login-field input:focus { border-color: var(--color-indigo); box-shadow: 0 0 0 3px var(--color-indigo-soft); }
+
+.login-forgot-link {
+  justify-self: end;
+  margin-top: -10px;
+  color: var(--color-indigo);
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+}
+.login-forgot-link:hover { color: var(--color-purple); }
 
 .login-submit {
   min-height: 49px;
